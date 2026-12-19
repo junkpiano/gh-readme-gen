@@ -101,12 +101,13 @@ impl GitHubClient {
     }
 
     /// Fetches the contribution calendar via GraphQL (requires token).
-    /// Returns a map of date → total contribution count.
+    /// Returns a map of date → total contribution count, and commits per
+    /// language (the repository's primary language) over the same window.
     pub async fn get_contribution_calendar(
         &self,
         username: &str,
         days: i64,
-    ) -> Result<HashMap<NaiveDate, u32>> {
+    ) -> Result<(HashMap<NaiveDate, u32>, Vec<(String, u32)>)> {
         let token = self
             .token
             .as_ref()
@@ -128,6 +129,10 @@ impl GitHubClient {
             contributionCount
           }}
         }}
+      }}
+      commitContributionsByRepository(maxRepositories: 100) {{
+        repository {{ primaryLanguage {{ name }} }}
+        contributions {{ totalCount }}
       }}
     }}
   }}
@@ -162,7 +167,44 @@ impl GitHubClient {
                 }
             }
         }
-        Ok(daily)
+        if let Some(errors) = resp.get("errors") {
+            anyhow::bail!("GraphQL errors: {errors}");
+        }
+
+        let mut langs: HashMap<String, u32> = HashMap::new();
+        for repo in resp
+            .pointer("/data/user/contributionsCollection/commitContributionsByRepository")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+        {
+            let lang = repo.pointer("/repository/primaryLanguage/name");
+            let n = repo
+                .pointer("/contributions/totalCount")
+                .and_then(|v| v.as_u64());
+            if let (Some(lang), Some(n)) = (lang.and_then(|v| v.as_str()), n) {
+                *langs.entry(lang.to_string()).or_default() += n as u32;
+            }
+        }
+        Ok((daily, langs.into_iter().collect()))
+    }
+
+    /// The current README.md of the `{username}/{username}` profile repo, or
+    /// `None` when there is none yet.
+    pub async fn get_readme(&self, username: &str) -> Result<Option<String>> {
+        let url = format!("{API_BASE}/repos/{username}/{username}/contents/README.md");
+        let mut req = self
+            .client
+            .get(&url)
+            .header("Accept", "application/vnd.github.raw+json");
+        if let Some(auth) = self.auth_header() {
+            req = req.header("Authorization", auth);
+        }
+        let resp = req.send().await?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        Ok(Some(resp.error_for_status()?.text().await?))
     }
 
     /// Pushes `content` as README.md to the `{username}/{username}` profile repo.
