@@ -89,6 +89,31 @@ also carries `[skip ci]`.
 The action downloads a prebuilt binary for the runner it's on — no Rust toolchain needed. Supported:
 Linux (x86_64, arm64), macOS (Intel, Apple Silicon) and Windows (x86_64).
 
+## Keep your own text: section markers
+
+By default the whole README is generated. To write parts of it yourself, put markers in your
+profile README; the tool then replaces only the text between them and keeps everything else as you
+wrote it:
+
+```markdown
+# Hello
+
+Anything you like here.
+
+<!-- gh-readme-gen:activity:start -->
+<!-- gh-readme-gen:activity:end -->
+
+<!-- gh-readme-gen:languages:start -->
+<!-- gh-readme-gen:languages:end -->
+```
+
+Sections: `header` (name, bio, badges, links), `streak`, `activity`, `projects`, `languages`,
+`footer`. Leave out the ones you don't want. The current README is read from
+`{username}/{username}` on every run (also without `--push`, so `-o` previews the same result).
+With `--push`, a failed read stops the run rather than overwrite your text. A README that mentions
+`gh-readme-gen:` markers but has no complete start/end pair (a typo, a missing end) also stops the
+run, since nothing would be updated.
+
 ## Use as a CLI
 
 ```bash
@@ -102,14 +127,16 @@ gh-readme-gen <username> --push --token <PAT>         # push to {username}/{user
 ```
 
 The token can also come from the `GITHUB_TOKEN` environment variable. Without a token the tool
-still works: it looks back 90 days instead of 180 and approximates contributions from public push
-events rather than the GraphQL contribution calendar. `--push` requires a token.
+still works: it looks back 90 days instead of 180, approximates contributions from public push
+events rather than the GraphQL contribution calendar, and charts languages by number of
+repositories (forks excluded) instead of by commits. `--push` requires a token.
 
 ## Development
 
 ```bash
 cargo check                  # fast type-check
 cargo fmt && cargo clippy    # format and lint
+cargo test                   # rendering tests (no network)
 cargo run -- <username>      # run against a real account
 ```
 

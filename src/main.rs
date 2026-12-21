@@ -47,17 +47,27 @@ async fn main() -> Result<()> {
     // Build daily contribution map.
     // With a token: use GraphQL contribution calendar (accurate, full history).
     // Without: count push events per day from the Events API (best effort).
-    let daily: HashMap<NaiveDate, u32> = if client.has_token() {
+    // The same query gives commits per language; without it the chart counts repos.
+    let (daily, languages) = if client.has_token() {
         eprintln!("Fetching contribution calendar...");
-        client
+        match client
             .get_contribution_calendar(&cli.username, cutoff_days)
             .await
-            .unwrap_or_else(|e| {
+        {
+            Ok((daily, counts)) => (
+                daily,
+                Some(template::Languages {
+                    counts,
+                    days: cutoff_days,
+                }),
+            ),
+            Err(e) => {
                 eprintln!("Warning: GraphQL failed ({e}), falling back to events.");
-                events_to_daily(&events)
-            })
+                (events_to_daily(&events), None)
+            }
+        }
     } else {
-        events_to_daily(&events)
+        (events_to_daily(&events), None)
     };
 
     // Fetch full PR titles (Events API only gives a truncated PR object)
@@ -77,7 +87,38 @@ async fn main() -> Result<()> {
         }
     }
 
-    let readme = template::render(&user, &repos, &events, &daily, cutoff_days, &pr_titles);
+    let sections = template::render(
+        &user,
+        &repos,
+        &events,
+        &daily,
+        cutoff_days,
+        &pr_titles,
+        languages.as_ref(),
+    );
+
+    // A README with markers keeps everything outside them; otherwise write it whole.
+    // With --push, stop on a failed read: writing the README whole would drop the
+    // hand-written parts. Without it, nothing is overwritten, so warn and go on.
+    let current = match client.get_readme(&cli.username).await {
+        Ok(c) => c,
+        Err(e) if !cli.push => {
+            eprintln!("Warning: could not read the current README ({e}), writing it whole.");
+            None
+        }
+        Err(e) => return Err(e.context("reading the current README before --push")),
+    };
+    let filled = match current.as_deref() {
+        Some(c) => template::fill(c, &sections)?,
+        None => None,
+    };
+    let readme = match filled {
+        Some(filled) => {
+            eprintln!("Filling the marked sections of the current README.");
+            filled
+        }
+        None => template::assemble(&sections),
+    };
 
     match cli.output {
         Some(path) => {
